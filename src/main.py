@@ -4,17 +4,16 @@ from vl53l1x import VL53L1X
 import time
 from radar import add_dot, draw_radar
 
-USE_GHOST = False
+
 NEAR_DIST = 0.25
 FAR_DIST = 3.75
 MIN_LEVEL = 0.2
 FADE = 0.1
 
-if not USE_GHOST:
-    xshut = Pin(6, Pin.OUT, value=1)
-    time.sleep_ms(10)
-    i2c_prox = I2C(1, sda=Pin(18), scl=Pin(19), freq=100000)
-    prox_sensor = VL53L1X(i2c_prox)
+xshut = Pin(6, Pin.OUT, value=1)
+time.sleep_ms(10)
+i2c_prox = I2C(1, sda=Pin(18), scl=Pin(19), freq=100000)
+prox_sensor = VL53L1X(i2c_prox)
 
 i2c_oled = I2C(0, sda=Pin(20), scl=Pin(21), freq=400000)
 oled = SSD1306_I2C(128, 64, i2c_oled)
@@ -22,6 +21,9 @@ dist = ADC(Pin(26))
 delay = ADC(Pin(27))
 sweep = ADC(Pin(28))
 
+Off_state = Pin(10, Pin.IN, Pin.PULL_UP)
+On_state = Pin(11, Pin.IN, Pin.PULL_UP)
+laser = Pin(7, Pin.OUT, value = 0)
 servo = PWM(Pin(2))
 servo.freq(50)
 controller = PWM(Pin(4))
@@ -39,6 +41,8 @@ saved_dials = None
 last_change = None
 MENU_TIME = 3000
 DEAD_ZONE = .03
+state = None
+changed = None
 
 
 def user_readings():
@@ -54,7 +58,7 @@ def user_readings():
 def show_readings(d, dl, s):
     global delay_val, dist_val, sweep_val
     dist = .25 + d * (3.75 - .25)
-    delay = 3 + int(dl * 117)
+    delay = int(dl * 120)
     sweep = int(s * 180)
 
     right = 90 - sweep / 2
@@ -130,7 +134,6 @@ def delay_time(curr_dist):
 
 
 def read_prox():
-
     try:
         mm = prox_sensor.read()
     except OSError:
@@ -139,15 +142,69 @@ def read_prox():
         return None
     return mm / 1000
 
+def check_state():
+    global state
+    global changed
+    if Off_state.value() == 0: #off state
+        if state == 0:
+            state = 0 
+        else:
+            state = 0
+            changed = 1
+    elif On_state.value() == 0: #on state
+        if state == 1:
+            state = 1 
+        else:
+            state = 1
+            changed = 1
+    else: #auto state
+        if state == 2:
+            state = 2
+        else:
+            state = 2
+            changed = 1
+    
 
-while True:
-    d, dl, s = user_readings()
-    dials_changed(d, dl, s)
-    left, right = show_readings(d, dl, s)
-    servo_sweep(left, right)
-    curr_dist = read_prox()
-    delay_time(curr_dist)
-    if Menu(): show_settings()
-    else: draw_radar(oled, servo_angle, delay_val * 1000, right, left)
+while True: 
+    check_state()
+    if changed:
+        changed = 0
+        now = time.ticks_ms()
+        laser.off()
+    if state == 0:
+        oled.fill(0)
+        oled.show()
+        controller.duty_u16(0)
+        curr_brightness = 0
+        detect = None
+        laser.off()
+    elif state == 1:
+        controller.duty_u16(65535)
+        curr_brightness = 1
+        elapsed = time.ticks_diff(time.ticks_ms(), now) / 1000
+        if elapsed > 3:
+            oled.fill(0)
+            oled.show()
+        elif elapsed <= 3:
+            oled.fill(0)
+            oled.text("Mode: On", 0, 0)
+            oled.show()
+    elif state == 2:
+        d, dl, s = user_readings()
+        dials_changed(d, dl, s)
+        left, right = show_readings(d, dl, s)
+        servo_sweep(left, right)
+        curr_dist = read_prox()
+        delay_time(curr_dist)
+        if Menu(): 
+            laser.on()
+            show_settings()
+        else: 
+            draw_radar(oled, servo_angle, delay_val * 1000, right, left)
+            if delay_val <= 5:
+                laser.on()
+            else: laser.off()
+
+
 
 
